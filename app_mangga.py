@@ -3,16 +3,20 @@ import numpy as np
 import pandas as pd
 import tensorflow as tf
 from PIL import Image
-from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
 
-# Konfigurasi halaman
+# =========================================================
+# PENGATURAN APLIKASI
+# =========================================================
 st.set_page_config(
-    page_title="Klasifikasi Daun Mangga",
+    page_title="Klasifikasi Penyakit Daun Mangga",
     page_icon="🌿",
     layout="wide"
 )
 
-# Kelas mengikuti urutan output model saat pelatihan
+MODEL_PATH = "model_mangga.keras"
+IMG_SIZE = (160, 160)
+
+# Urutan kelas mengikuti train_ds.class_names pada proses pelatihan.
 CLASS_NAMES = [
     "Anthracnose",
     "Bacterial Canker",
@@ -24,173 +28,184 @@ CLASS_NAMES = [
     "Sooty Mould"
 ]
 
-IMAGE_SIZE = (160, 160)
-MODEL_PATH = "model_mangga.keras"
-
-
-
+# =========================================================
+# MEMUAT MODEL
+# =========================================================
 @st.cache_resource
-def load_trained_model():
-    """Memuat model Keras satu kali selama aplikasi berjalan."""
-    return tf.keras.models.load_model(MODEL_PATH, compile=False)
+def load_model():
+    return tf.keras.models.load_model(MODEL_PATH)
 
+try:
+    model = load_model()
+except Exception as e:
+    st.error("Model gagal dimuat. Pastikan file model_mangga.keras ada di folder utama repository.")
+    st.code(str(e))
+    st.stop()
 
-def prepare_image(image: Image.Image) -> np.ndarray:
-    """Mengubah gambar ke ukuran dan skala yang digunakan saat pelatihan."""
-    image = image.convert("RGB").resize(IMAGE_SIZE)
-    image_array = np.asarray(image, dtype=np.float32)
-    image_array = np.expand_dims(image_array, axis=0)
-    # MobileNetV2 preprocessing: skala piksel menjadi rentang -1 sampai 1
-    return preprocess_input(image_array)
+# Pastikan jumlah output model sesuai dengan jumlah kelas.
+try:
+    output_count = int(model.output_shape[-1])
+except Exception:
+    output_count = None
 
+if output_count != len(CLASS_NAMES):
+    st.error(
+        f"Jumlah output model ({output_count}) tidak sama dengan jumlah kelas "
+        f"yang ditulis di aplikasi ({len(CLASS_NAMES)}). Periksa urutan dan nama kelas."
+    )
+    st.stop()
 
-# CSS sederhana
-st.markdown("""
-<style>
-    .main {background-color: #f7faf7;}
-    .hero {
-        padding: 24px;
-        border-radius: 16px;
-        background: linear-gradient(120deg, #143d32, #39785b);
-        color: white;
-        margin-bottom: 20px;
-    }
-    .hero h1 {color: white; margin-bottom: 6px;}
-    .hero p {color: #e4f1e8; margin-bottom: 0;}
-    .result {
-        padding: 18px;
-        border-radius: 14px;
-        background: #eaf5ed;
-        border: 1px solid #c8e3d0;
-    }
-</style>
-""", unsafe_allow_html=True)
-
-st.markdown("""
-<div class="hero">
-    <h1>🌿 Klasifikasi Daun Mangga</h1>
-    <p>Identifikasi kondisi daun mangga menggunakan model Deep Learning berbasis MobileNetV2.</p>
-</div>
-""", unsafe_allow_html=True)
-
-# Navigasi
+# =========================================================
+# SIDEBAR / NAVIGASI
+# =========================================================
+st.sidebar.title("🌿 MangoLeaf")
+st.sidebar.caption("Sistem Klasifikasi Penyakit Daun Mangga")
 page = st.sidebar.radio(
     "Navigasi",
     ["Beranda", "Klasifikasi", "Tentang Model"]
 )
 
+st.sidebar.divider()
+st.sidebar.caption("Proyek Machine Learning")
+
+# =========================================================
+# BERANDA
+# =========================================================
 if page == "Beranda":
-    st.subheader("Selamat Datang")
+    st.title("Klasifikasi Penyakit Daun Mangga")
     st.write(
-        "Website ini digunakan untuk mengklasifikasikan citra daun mangga "
-        "ke dalam delapan kategori berdasarkan model yang telah dilatih."
+        "Aplikasi ini digunakan untuk mengidentifikasi kondisi daun mangga "
+        "berdasarkan citra yang diunggah menggunakan model CNN dengan "
+        "arsitektur MobileNetV2 dan pendekatan *transfer learning*."
     )
 
-    st.subheader("Kategori Klasifikasi")
+    st.subheader("Delapan kategori klasifikasi")
     cols = st.columns(4)
-    for i, class_name in enumerate(CLASS_NAMES):
-        with cols[i % 4]:
-            st.info(class_name)
+    for i, name in enumerate(CLASS_NAMES):
+        cols[i % 4].info(name)
 
-    st.markdown("---")
-    st.write(
-        "Pilih menu **Klasifikasi** pada sidebar, kemudian unggah foto daun "
-        "mangga untuk melihat hasil prediksi model."
+    st.info(
+        "Pilih menu **Klasifikasi** pada sidebar untuk mengunggah gambar daun mangga."
     )
 
+# =========================================================
+# KLASIFIKASI
+# =========================================================
 elif page == "Klasifikasi":
-    st.subheader("Unggah Gambar Daun Mangga")
+    st.title("Klasifikasi Gambar Daun Mangga")
+    st.write("Unggah satu gambar daun mangga dalam format JPG, JPEG, atau PNG.")
+
     uploaded_file = st.file_uploader(
-        "Pilih gambar daun (JPG, JPEG, atau PNG)",
+        "Pilih gambar daun",
         type=["jpg", "jpeg", "png"]
     )
 
     if uploaded_file is not None:
-        image = Image.open(uploaded_file)
+        try:
+            image = Image.open(uploaded_file).convert("RGB")
 
-        left, right = st.columns([1, 1])
-        with left:
-            st.image(image, caption="Gambar yang diunggah", use_container_width=True)
+            left, right = st.columns([1, 1], gap="large")
 
-        with st.spinner("Model sedang menganalisis gambar..."):
-            try:
-                model = load_trained_model()
-                processed_image = prepare_image(image)
-                predictions = model.predict(processed_image, verbose=0)
-                probabilities = np.asarray(predictions)[0]
+            with left:
+                st.subheader("Gambar yang diunggah")
+                st.image(image, use_container_width=True)
 
-                if probabilities.ndim != 1 or len(probabilities) != len(CLASS_NAMES):
-                    st.error(
-                        "Jumlah output model tidak sesuai dengan 8 kelas. "
-                        "Periksa kembali urutan dan jumlah kelas saat pelatihan."
-                    )
+            with right:
+                st.subheader("Hasil Prediksi")
+
+                # Model menerima piksel RGB dalam rentang 0-255.
+                # preprocess_input TIDAK dipanggil di sini karena sudah
+                # menjadi bagian dari arsitektur model saat pelatihan.
+                resized_image = image.resize(IMG_SIZE)
+                image_array = np.asarray(resized_image, dtype=np.float32)
+                image_array = np.expand_dims(image_array, axis=0)
+
+                with st.spinner("Model sedang menganalisis gambar..."):
+                    probabilities = model.predict(image_array, verbose=0)[0]
+
+                # Validasi sederhana keluaran model.
+                if len(probabilities) != len(CLASS_NAMES):
+                    st.error("Jumlah probabilitas prediksi tidak sesuai dengan daftar kelas.")
                     st.stop()
 
                 predicted_index = int(np.argmax(probabilities))
                 predicted_class = CLASS_NAMES[predicted_index]
                 confidence = float(probabilities[predicted_index]) * 100
 
-                with right:
-                    st.markdown("### Hasil Prediksi")
-                    st.markdown(
-                        f'<div class="result"><h2>{predicted_class}</h2>'
-                        f'<p>Keyakinan model: <b>{confidence:.2f}%</b></p></div>',
-                        unsafe_allow_html=True
+                st.success(f"Prediksi: {predicted_class}")
+                st.metric("Tingkat keyakinan model", f"{confidence:.2f}%")
+
+                if confidence < 60:
+                    st.warning(
+                        "Keyakinan model relatif rendah. Hasil ini perlu diperiksa "
+                        "kembali dan tidak boleh dianggap sebagai diagnosis pasti."
                     )
-                    st.progress(min(max(confidence / 100, 0.0), 1.0))
+                elif confidence < 80:
+                    st.info(
+                        "Model memiliki keyakinan sedang. Sebaiknya bandingkan "
+                        "dengan kondisi daun secara langsung."
+                    )
+                else:
+                    st.info(
+                        "Model cukup yakin terhadap hasil prediksi, tetapi hasil "
+                        "tetap perlu dikonfirmasi secara visual."
+                    )
 
-                    if predicted_class == "Healthy":
-                        st.success("Model mengidentifikasi daun sebagai kategori Healthy.")
-                    else:
-                        st.warning(f"Model mengidentifikasi kategori: {predicted_class}.")
+            st.divider()
+            st.subheader("Probabilitas setiap kelas")
 
-                st.markdown("---")
-                st.subheader("Probabilitas Setiap Kelas")
+            probability_table = pd.DataFrame({
+                "Kelas": CLASS_NAMES,
+                "Probabilitas (%)": probabilities * 100
+            }).sort_values("Probabilitas (%)", ascending=False)
 
-                result_df = pd.DataFrame({
-                    "Kelas": CLASS_NAMES,
-                    "Probabilitas (%)": probabilities * 100
-                }).sort_values("Probabilitas (%)", ascending=False)
+            chart_data = probability_table.set_index("Kelas")
+            st.bar_chart(chart_data)
 
-                st.bar_chart(
-                    result_df.set_index("Kelas"),
-                    y="Probabilitas (%)"
-                )
-                st.dataframe(
-                    result_df.style.format({"Probabilitas (%)": "{:.2f}%"}),
-                    use_container_width=True,
-                    hide_index=True
-                )
+            st.dataframe(
+                probability_table.style.format({"Probabilitas (%)": "{:.2f}%"}),
+                use_container_width=True,
+                hide_index=True
+            )
 
-            except FileNotFoundError:
-                st.error(
-                    "File model tidak ditemukan. Pastikan file model_mangga.keras "
-                    "berada pada lokasi yang tercantum di dalam kode."
-                )
-            except Exception as error:
-                st.error(f"Terjadi kesalahan saat memproses gambar: {error}")
+            st.caption(
+                "Catatan: hasil klasifikasi bergantung pada kualitas gambar, "
+                "kemiripan gambar dengan data pelatihan, dan kondisi model. "
+                "Gunakan gambar daun yang jelas, tidak terlalu gelap, dan fokus."
+            )
 
-else:
-    st.subheader("Tentang Model")
+        except Exception as e:
+            st.error("Gambar tidak dapat diproses.")
+            st.code(str(e))
+
+# =========================================================
+# TENTANG MODEL
+# =========================================================
+elif page == "Tentang Model":
+    st.title("Tentang Model")
     st.write(
-        "Model klasifikasi menggunakan pendekatan transfer learning "
-        "dengan arsitektur MobileNetV2 yang telah dilatih untuk mengenali "
-        "delapan kategori kondisi daun mangga."
+        "Model yang digunakan adalah Convolutional Neural Network (CNN) "
+        "dengan arsitektur MobileNetV2 melalui pendekatan *transfer learning*."
     )
 
+    st.subheader("Ringkasan pelatihan")
     col1, col2, col3 = st.columns(3)
-    col1.metric("Ukuran input", "160 × 160")
+    col1.metric("Jumlah gambar", "4.000")
     col2.metric("Jumlah kelas", "8")
-    col3.metric("Arsitektur", "MobileNetV2")
+    col3.metric("Akurasi data test", "98,65%")
 
-    st.markdown("#### Kelas yang dikenali")
+    st.subheader("Pembagian data")
+    split_df = pd.DataFrame({
+        "Subset": ["Training", "Validasi", "Testing"],
+        "Jumlah gambar": [2800, 608, 592]
+    })
+    st.dataframe(split_df, use_container_width=True, hide_index=True)
+
+    st.subheader("Kategori")
     for class_name in CLASS_NAMES:
         st.write(f"- {class_name}")
 
     st.caption(
-        "Pra-pemrosesan gambar menggunakan preprocess_input MobileNetV2, "
-        "yang mengubah skala piksel ke rentang -1 hingga 1."
+        "Angka evaluasi ditampilkan berdasarkan laporan pelatihan model. "
+        "Performa pada gambar baru dapat berbeda dari performa pada data test."
     )
-
-st.markdown("---")
-st.caption("Klasifikasi Daun Mangga | Aplikasi penelitian berbasis Streamlit")
